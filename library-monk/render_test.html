@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Library Monk Test Render</title>
+    <style>
+        body { margin: 0; background: #000; font-family: Arial, sans-serif; }
+        canvas { display: block; border: 1px solid #ccc; }
+    </style>
+</head>
+<body>
+    <canvas id="c" width="1080" height="1920"></canvas>
+    <script type="module">
+        import * as THREE from './lib/three.module.js';
+        import * as T from './toon.js';
+        import * as P from './paint.js';
+        import { SHOTS, TOTAL, shotAt, camAt, dofAt, LIGHTS, lightFor, actorsAt, worldAt, fxAt } from './story.js';
+
+        const W = 1080, H = 1920;
+        const canvas = document.getElementById('c');
+        const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true });
+        renderer.setPixelRatio(1);
+        renderer.setSize(W, H, false);
+
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(40, W / H, 0.08, 1500);
+
+        // Materials
+        const grad = (() => { const d = new Uint8Array([90, 90, 90, 255, 255, 255, 255, 255]); const t = new THREE.DataTexture(d, 2, 1); t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; return t; })();
+        const toon = (opts) => new THREE.MeshToonMaterial({ gradientMap: grad, ...opts });
+        const M = {
+            plank: toon({ color: '#8B4513' }),
+            stone: toon({ color: '#4a4238' }),
+            wood: toon({ color: '#7a5434' }),
+            red: toon({ color: '#b8282b' }),
+        };
+
+        const add = (geo, mat, x = 0, y = 0, z = 0, parent = scene, opts = {}) => {
+            const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = opts.cast ?? true; m.receiveShadow = true; parent.add(m); return m;
+        };
+
+        const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+        const tbox = (w, h, d, t = 2) => {
+            const g = box(w, h, d), uv = g.attributes.uv;
+            const dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
+            for (let f = 0; f < 6; f++) for (let k = 0; k < 4; k++) {
+                const i = f * 4 + k; uv.setXY(i, uv.getX(i) * dims[f][0] / t, uv.getY(i) * dims[f][1] / t);
+            }
+            return g;
+        };
+
+        const DECK = 6, HALF = 26, BW = 2.3;
+        const world = new THREE.Group(); scene.add(world);
+        add(tbox(HALF * 2 - 2, 0.28, BW * 2, 1), M.plank, 0, DECK - 0.14, 0, world);
+        add(tbox(40, 2, 2300), M.stone, 0, 0, 0, world);
+
+        const cards = [];
+        function getCard(i) {
+            if (!cards[i]) {
+                const c = document.createElement('canvas');
+                c.width = 1200; c.height = 2000;
+                const ctx = c.getContext('2d');
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, 1200, 2000);
+                const texture = new THREE.CanvasTexture(c);
+                const mat = new THREE.MeshBasicMaterial({ map: texture, transparent: true, alphaTest: 0.5 });
+                const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2.25 * 0.6, 2.25), mat);
+                mesh.position.set(0, DECK, 0);
+                scene.add(mesh);
+                cards[i] = mesh;
+            }
+            return cards[i];
+        }
+
+        function drawActors(list) {
+            list.forEach((a, i) => {
+                const card = getCard(i);
+                card.visible = true;
+                card.position.set(a.x, a.y, a.z);
+                const s = a.s || 1;
+                card.scale.set(s, s, s);
+                card.rotation.set(0, Math.atan2(camera.position.x - a.x, camera.position.z - a.z) + (a.yaw || 0), a.roll || 0);
+            });
+        }
+
+        const hemi = new THREE.HemisphereLight('#ffffff', '#ffffff', 1);
+        scene.add(hemi);
+        const sun = new THREE.DirectionalLight('#ffffff', 2);
+        sun.castShadow = true;
+        scene.add(sun); scene.add(sun.target);
+        scene.fog = new THREE.Fog('#ffffff', 40, 600);
+
+        function renderFrame(f) {
+            const S = shotAt(f), L = lightFor(S, f), C = camAt(f);
+            camera.position.set(...C.pos);
+            camera.lookAt(...C.look);
+            camera.fov = C.fov;
+            camera.updateProjectionMatrix();
+            hemi.color.set(L.sky); hemi.groundColor.set(L.ground); hemi.intensity = L.hemi;
+            sun.color.set(L.sun); sun.intensity = L.sunI;
+            const actors = actorsAt(f, { romanFront: (p, key, opts) => {} });
+            drawActors(actors);
+            renderer.render(scene, camera);
+            return canvas.toDataURL('image/jpeg', 0.95);
+        }
+
+        // Render first frame
+        const img = renderFrame(0);
+        console.log('Rendered frame 0:', img.substring(0, 50) + '...');
+    </script>
+</body>
+</html>

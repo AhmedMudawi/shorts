@@ -1,0 +1,156 @@
+{
+ "duration": 40.53,
+ "frames30": 1216,
+ "source": "silence-align (cost 1.67)",
+ "segments": [
+  [
+   0.0,
+   1.866542
+  ],
+  [
+   2.117458,
+   2.571333
+  ],
+  [
+   3.375708,
+   5.526833
+  ],
+  [
+   5.923667,
+   7.177875
+  ],
+  [
+   7.504542,
+   10.90625
+  ],
+  [
+   11.884958,
+   13.840417
+  ],
+  [
+   14.565375,
+   15.000875
+  ],
+  [
+   15.386333,
+   15.881
+  ],
+  [
+   16.774167,
+   18.949417
+  ],
+  [
+   19.082542,
+   21.408917
+  ],
+  [
+   21.98,
+   24.893125
+  ],
+  [
+   25.3145,
+   27.141875
+  ],
+  [
+   28.02175,
+   29.0
+  ],
+  [
+   29.263917,
+   29.900292
+  ],
+  [
+   30.493875,
+   31.37125
+  ],
+  [
+   32.179458,
+   35.908375
+  ],
+  [
+   36.745792,
+   38.04275
+  ],
+  [
+   38.7255,
+   40.011292
+  ]
+ ],
+ "phrases": [
+  {
+   "text": "A monk found his manuscripts breathing.",
+   "s": 0.0,
+   "e": 2.571
+  },
+  {
+   "text": "The ink on every page rose at midnight,",
+   "s": 3.376,
+   "e": 5.527
+  },
+  {
+   "text": "swarmed the rafters,",
+   "s": 5.924,
+   "e": 7.178
+  },
+  {
+   "text": "and flew out the clerestory windows like moths made of prayer.",
+   "s": 7.505,
+   "e": 10.906
+  },
+  {
+   "text": "Brother Anselm watched the first night.",
+   "s": 11.885,
+   "e": 13.84
+  },
+  {
+   "text": "The second,",
+   "s": 14.565,
+   "e": 15.001
+  },
+  {
+   "text": "he followed.",
+   "s": 15.386,
+   "e": 15.881
+  },
+  {
+   "text": "The swarm led him to a hollow oak three miles deep in the forbidden forest,",
+   "s": 16.774,
+   "e": 21.409
+  },
+  {
+   "text": "where ten thousand stolen pages nested in the bark,",
+   "s": 21.98,
+   "e": 24.893
+  },
+  {
+   "text": "pulsing with the words they'd swallowed.",
+   "s": 25.314,
+   "e": 27.142
+  },
+  {
+   "text": "The abbot called it demon work.",
+   "s": 28.022,
+   "e": 29.9
+  },
+  {
+   "text": "He burned the oak.",
+   "s": 30.494,
+   "e": 31.371
+  },
+  {
+   "text": "The ashes spelled out the psalms the monastery had forgotten it knew.",
+   "s": 32.179,
+   "e": 35.908
+  },
+  {
+   "text": "The books weren't being eaten.",
+   "s": 36.746,
+   "e": 38.043
+  },
+  {
+   "text": "They were migrating home.",
+   "s": 38.725,
+   "e": 40.011
+  }
+ ]
+}

@@ -1,0 +1,75 @@
+name: render
+
+on:
+  workflow_dispatch:
+    inputs:
+      project:
+        description: "مجلد المشروع داخل المستودع"
+        required: true
+        default: "my-short"
+      frames:
+        description: "نطاق الإطارات (مثال: 0-2077)"
+        required: true
+        default: "0-2077"
+      title:
+        description: "اسم ملف الـMP4"
+        required: true
+        default: "short"
+      quality:
+        description: "جودة الرندر (0.62 سريع / 0.9 نهائي)"
+        required: true
+        default: "0.9"
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ${{ inputs.project }}/package-lock.json
+
+      - name: Install node deps
+        working-directory: ${{ inputs.project }}
+        run: npm ci
+
+      - name: Install Chromium
+        working-directory: ${{ inputs.project }}
+        run: npx playwright install --with-deps chromium
+
+      - name: Install python deps
+        run: python -m pip install --quiet numpy
+
+      - name: Build music + sfx
+        working-directory: ${{ inputs.project }}
+        run: |
+          python audio.py
+          python mix.py voice.wav music.wav sfx.wav --music-db -6 --out mix_raw.wav
+
+      - name: Render frames
+        working-directory: ${{ inputs.project }}
+        run: node render.mjs frames "${{ inputs.frames }}" 1 "${{ inputs.quality }}"
+
+      - name: Encode
+        working-directory: ${{ inputs.project }}
+        run: |
+          mkdir -p out
+          ffmpeg -v error -y -i mix_raw.wav -af "loudnorm=I=-14:TP=-1.5:LRA=7" -ar 48000 -ac 2 mix.wav
+          ffmpeg -v error -y -framerate 30 -i frames/f%04d.jpg -i mix.wav \
+            -map 0:v:0 -map 1:a:0 \
+            -vf "scale=in_range=full:out_range=tv,format=yuv420p" \
+            -c:v libx264 -preset slow -crf 17 -pix_fmt yuv420p \
+            -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 \
+            -c:a aac -b:a 192k -shortest -movflags +faststart \
+            "out/${{ inputs.title }}.mp4"
+          ffprobe -v error -show_entries format=duration,size -show_entries stream=width,height,r_frame_rate -of compact "out/${{ inputs.title }}.mp4"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.title }}
+          path: ${{ inputs.project }}/out/${{ inputs.title }}.mp4
+          if-no-files-found: error

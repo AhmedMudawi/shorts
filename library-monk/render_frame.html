@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Library Monk Frame Render</title>
+    <style>
+        body { margin: 0; background: #000; font-family: Arial, sans-serif; }
+        canvas { display: block; border: 1px solid #333; }
+        .controls { position: fixed; top: 10px; left: 10px; background: rgba(255,255,255,0.9); padding: 10px; border-radius: 5px; }
+        .controls button { margin: 2px; padding: 5px 10px; cursor: pointer; }
+        .status { position: fixed; top: 10px; right: 10px; background: rgba(0,0,0,0.7); color: white; padding: 5px; }
+    </style>
+</head>
+<body>
+    <div class="controls">
+        <button onclick="prev()">Prev</button>
+        <button onclick="next()">Next</button>
+        <button onclick="play()">Play</button>
+        <button onclick="stop()">Stop</button>
+        <input type="range" id="slider" min="0" max="1215" step="1" value="0" onchange="seek(this.value)" style="width: 400px;">
+        <span id="frame">0</span>
+    </div>
+    <div class="status" id="status">Loading...</div>
+    <canvas id="c" width="1080" height="1920"></canvas>
+
+    <script type="module">
+        import * as THREE from './lib/three.module.js';
+        import * as T from './toon.js';
+        import * as P from './paint.js';
+        import { SHOTS, TOTAL, shotAt, camAt, dofAt, LIGHTS, lightFor, actorsAt, worldAt, fxAt } from './story.js';
+
+        const W = 1080, H = 1920;
+        const canvas = document.getElementById('c');
+        const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true });
+        renderer.setPixelRatio(1);
+        renderer.setSize(W, H, false);
+
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(40, W / H, 0.08, 1500);
+
+        // Materials
+        const grad = (() => { const d = new Uint8Array([90, 90, 90, 255, 255, 255, 255, 255]); const t = new THREE.DataTexture(d, 2, 1); t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; return t; })();
+        const toon = (opts) => new THREE.MeshToonMaterial({ gradientMap: grad, ...opts });
+        const M = {
+            plank: toon({ color: '#8B4513' }),
+            stone: toon({ color: '#4a4238' }),
+            wood: toon({ color: '#7a5434' }),
+            red: toon({ color: '#b8282b' }),
+        };
+
+        const add = (geo, mat, x = 0, y = 0, z = 0, parent = scene, opts = {}) => {
+            const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = opts.cast ?? true; m.receiveShadow = true; parent.add(m); return m;
+        };
+
+        const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+        const tbox = (w, h, d, t = 2) => {
+            const g = box(w, h, d), uv = g.attributes.uv;
+            const dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
+            for (let f = 0; f < 6; f++) for (let k = 0; k < 4; k++) {
+                const i = f * 4 + k; uv.setXY(i, uv.getX(i) * dims[f][0] / t, uv.getY(i) * dims[f][1] / t);
+            }
+            return g;
+        };
+
+        const DECK = 6, HALF = 26, BW = 2.3;
+        const world = new THREE.Group(); scene.add(world);
+        add(tbox(HALF * 2 - 2, 0.28, BW * 2, 1), M.plank, 0, DECK - 0.14, 0, world);
+        add(tbox(40, 2, 2300), M.stone, 0, 0, 0, world);
+
+        const cards = [];
+        function getCard(i) {
+            if (!cards[i]) {
+                const c = document.createElement('canvas');
+                c.width = 1200; c.height = 2000;
+                const ctx = c.getContext('2d');
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, 1200, 2000);
+                const texture = new THREE.CanvasTexture(c);
+                const mat = new THREE.MeshBasicMaterial({ map: texture, transparent: true, alphaTest: 0.5 });
+                const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2.25 * 0.6, 2.25), mat);
+                mesh.position.set(0, DECK, 0);
+                scene.add(mesh);
+                cards[i] = mesh;
+            }
+            return cards[i];
+        }
+
+        function drawActors(list) {
+            list.forEach((a, i) => {
+                const card = getCard(i);
+                card.visible = true;
+                card.position.set(a.x, a.y, a.z);
+                const s = a.s || 1;
+                card.scale.set(s, s, s);
+                card.rotation.set(0, Math.atan2(camera.position.x - a.x, camera.position.z - a.z) + (a.yaw || 0), a.roll || 0);
+            });
+        }
+
+        const hemi = new THREE.HemisphereLight('#ffffff', '#ffffff', 1);
+        scene.add(hemi);
+        const sun = new THREE.DirectionalLight('#ffffff', 2);
+        sun.castShadow = true;
+        scene.add(sun); scene.add(sun.target);
+        scene.fog = new THREE.Fog('#ffffff', 40, 600);
+
+        // Load story data
+        const storyData = await fetch('./work/phrases.json').then(r => r.json());
+        const totalFrames = storyData.frames30;
+
+        let currentFrame = 0;
+        let isPlaying = false;
+        let animationId = null;
+
+        function update() {
+            const S = shotAt(currentFrame), L = lightFor(S, currentFrame), C = camAt(currentFrame);
+
+            camera.position.set(...C.pos);
+            camera.lookAt(...C.look);
+            camera.fov = C.fov;
+            camera.updateProjectionMatrix();
+
+            hemi.color.set(L.sky); hemi.groundColor.set(L.ground); hemi.intensity = L.hemi;
+            sun.color.set(L.sun); sun.intensity = L.sunI;
+
+            const actors = actorsAt(currentFrame, { romanFront: (p, key, opts) => {} });
+            drawActors(actors);
+
+            renderer.render(scene, camera);
+
+            document.getElementById('frame').textContent = `${currentFrame}/${totalFrames}`;
+        }
+
+        function renderAll() {
+            console.log('Rendering all frames...');
+            const start = Date.now();
+            for (let f = 0; f < totalFrames; f++) {
+                currentFrame = f;
+                update();
+                const img = canvas.toDataURL('image/jpeg', 0.95);
+                const a = document.createElement('a');
+                a.href = img;
+                a.download = `frame_${f}.jpg`;
+                a.click();
+            }
+            console.log(`Rendered ${totalFrames} frames in ${(Date.now() - start)/1000}s`);
+        }
+
+        function renderFrame(f) {
+            currentFrame = f;
+            update();
+            const img = canvas.toDataURL('image/jpeg', 0.95);
+            const a = document.createElement('a');
+            a.href = img;
+            a.download = `frame_${f}.jpg`;
+            a.click();
+        }
+
+        function prev() { if (currentFrame > 0) { currentFrame--; update(); } }
+        function next() { if (currentFrame < totalFrames - 1) { currentFrame++; update(); } }
+        function play() {
+            if (isPlaying) return;
+            isPlaying = true;
+            const step = () => {
+                if (!isPlaying) return;
+                next();
+                if (currentFrame < totalFrames - 1) {
+                    animationId = requestAnimationFrame(step);
+                } else {
+                    isPlaying = false;
+                }
+            };
+            step();
+        }
+        function stop() { isPlaying = false; if (animationId) cancelAnimationFrame(animationId); }
+        function seek(v) { currentFrame = parseInt(v); update(); }
+        function renderStills() {
+            const frames = [38,77,203,225,328,446,477,612,747,781,815,878,942,1079];
+            console.log('Rendering stills...');
+            for (const f of frames) {
+                currentFrame = f;
+                update();
+                const img = canvas.toDataURL('image/jpeg', 0.95);
+                const a = document.createElement('a');
+                a.href = img;
+                a.download = `still_${f}.jpg`;
+                a.click();
+            }
+            console.log('Stills rendered');
+        }
+
+        // Initial render
+        update();
+        document.getElementById('status').textContent = 'Ready';
+
+        // Expose functions
+        window.renderAll = renderAll;
+        window.renderFrame = renderFrame;
+        window.renderStills = renderStills;
+        window.prev = prev;
+        window.next = next;
+        window.play = play;
+        window.stop = stop;
+        window.seek = seek;
+    </script>
+</body>
+</html>
