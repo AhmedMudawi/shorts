@@ -41,6 +41,9 @@ jobs:
         working-directory: ${{ inputs.project }}
         run: npx playwright install --with-deps chromium
 
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
       - name: Install python deps
         run: python -m pip install --quiet numpy
 
