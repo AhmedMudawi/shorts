@@ -1,4 +1,4 @@
-node_modules/
+﻿node_modules/
 frames/
 stills/
 out/
@@ -9,4 +9,4 @@ __pycache__/
 .env
 *.mp4
 *.wav
-!*/voice.wav
+!**/voice.wav

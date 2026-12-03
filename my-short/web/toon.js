@@ -303,21 +303,85 @@ const mouth = (p     , kind        , mx        , my        , u        , k = 1) =
   }
 };
 
+
+// ---------------- v2 character detail (levels 0/1/2) ----------------
+let DETAIL = 2;
+export const setDetail = (d) => { DETAIL = d; };
+export const getDetail = () => DETAIL;
+
+/** run a light rim along the contour edges whose outward normal faces the light */
+const rimRun = (p, pts, light, col, w, k = 0.45) => {
+  const n = pts.length, runs = []; let run = null;
+  for (let i = 0; i < n; i++) {
+    const q = pts[i], a = pts[(i + n - 1) % n], b = pts[(i + 1) % n];
+    let nx = b[1] - a[1], ny = a[0] - b[0]; const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l;
+    if (nx * Math.cos(light) + ny * Math.sin(light) > k) {
+      if (!run) { run = []; runs.push(run); }
+      run.push([q[0] - nx * 1.7 * w, q[1] - ny * 1.7 * w]);
+    } else run = null;
+  }
+  for (const r of runs) if (r.length > 3) p.stroke(r, w, col);
+};
+
+/** almond eye: sclera, iris, pupil, catchlight, lid line, crease and lower lid */
+const eyeD = (p, x, ey, u, side, look, skin, k = 1) => {
+  const lx = x + look * 3.2 * u, w = 9.7 * u, ht = 6.5 * u * k, hb = 4.3 * u * k;
+  const up = [], lo = [];
+  for (let i = 0; i <= 16; i++) up.push([x - w + (2 * w * i) / 16, ey - ht * Math.sin((Math.PI * i) / 16)]);
+  for (let i = 16; i >= 0; i--) lo.push([x - w + (2 * w * i) / 16, ey + hb * Math.sin((Math.PI * i) / 16)]);
+  const shape = [...up, ...lo];
+  p.poly(shape, '#fffdf7', 2.5 * u);
+  p.clip(shape, () => {
+    p.dot(lx, ey + 0.3 * u, 4.5 * u, '#4a3122');
+    p.dot(lx, ey + 0.5 * u, 2.1 * u, '#1a1114');
+    p.dot(lx - side * 1.5 * u, ey - 1.5 * u, 1.15 * u, '#ffffff');
+    p.ell(x, ey - ht * 0.72, w * 1.04, ht * 0.5, 'rgba(96,62,50,0.16)', 0);
+  });
+  p.stroke(up, 2.5 * u);
+  p.stroke([[x + side * w, ey - 0.6 * u], [x + side * (w + 3.4 * u), ey - 2.9 * u]], 2.1 * u);
+  p.stroke(up.slice(4, -4).map(([px, py]) => [px, py - 2.7 * u]), 1.1 * u, mul(skin, [0.8, 0.68, 0.66]));
+  p.stroke(lo.slice(4, -4), 1.1 * u, mul(skin, [0.84, 0.72, 0.7]));
+};
+
+/** nose, philtrum and lower lip for the front face */
+const noseD = (p, cx, cy, u, facing, skin, mouthKind) => {
+  const nx = cx + 2.2 * u + 3.2 * u * facing;
+  p.stroke([[nx - 1.4 * u, cy + 1.4 * u], [nx + 0.5 * u, cy + 8.6 * u]], 1.7 * u, mul(skin, [0.79, 0.64, 0.61]));
+  p.dot(nx - 3.4 * u, cy + 9.6 * u, 1.1 * u, mul(skin, [0.62, 0.46, 0.45]));
+  p.dot(nx + 4.0 * u, cy + 9.7 * u, 1.1 * u, mul(skin, [0.62, 0.46, 0.45]));
+  if (mouthKind === 'dash' || mouthKind === 'frown' || mouthKind === 'smirk') {
+    p.stroke([[nx - 1.6 * u, cy + 15.8 * u], [nx + 1.6 * u, cy + 16.2 * u]], 1.2 * u, mul(skin, [0.83, 0.7, 0.68]));
+    p.stroke([[cx - 3 * u, cy + 25.4 * u], [cx + 3 * u, cy + 25.6 * u]], 1.1 * u, 'rgba(120,80,70,0.18)');
+  }
+};
+
+/** mitt hand with thumb, on the cloth limb */
+const handD = (p, hx, hy, u, dx, dy, side, skin, cuffCol) => {
+  const l = Math.hypot(dx, dy) || 1, ux = dx / l, uy = dy / l;
+  p.band([[hx - ux * 14 * u, hy - uy * 14 * u], [hx - ux * 7 * u, hy - uy * 7 * u]], cuffCol, 6.2 * u, 1.3 * u, 'round');
+  p.ell(hx + ux * 1.5 * u, hy + uy * 1.5 * u, 6.8 * u, 6.1 * u, skin, 2.7 * u, 0, 360, (Math.atan2(uy, ux) * 180) / Math.PI);
+  p.stroke([[hx - 2.6 * u, hy + 1.2 * u], [hx + 1.4 * u, hy + 3.6 * u]], 1.1 * u, mul(skin, [0.8, 0.66, 0.63]));
+  p.stroke([[hx - 0.2 * u, hy - 1 * u], [hx + 4.2 * u, hy + 1.2 * u]], 1.1 * u, mul(skin, [0.8, 0.66, 0.63]));
+  p.ell(hx - ux * 0.5 * u - side * 4.6 * u, hy - uy * 0.5 * u - 1.2 * u, 2.9 * u, 2.2 * u, skin, 1.9 * u);
+};
+
 /** face v2 (front / 3-4). u = 1 % of the head path width W. Eyes 26u apart on the centre line, brows 20u up, mouth 20u
  *  down, everything slid toward the facing side. No blush, no catchlights. */
-const faceFront = (p     , cx        , cy        , W        , expr      , facing        , look        , lid        , brim         ,
-  skin        , moustache         , stout = false) => {
+const faceFront = (p, cx, cy, W, expr, facing, look, lid, brim, skin, moustache, stout = false, D = 2) => {
   const u = W / 100, F = FACE[expr], fx = cx + 7 * u * facing;
   const ex = (F.eye[0] === "shock" ? 12 : 13) * u, ey = cy;
   for (const side of [-1, 1]) {
     const x = fx + side * ex;
     const kind = eyeKind(F.eye[(facing ? side === facing : side > 0) ? 1 : 0], lid);
-    eye(p, kind, x, ey, u, side, look, skin);
+    if (D >= 1 && (kind === 'lid' || kind === 'slit' || kind === 'dot' || kind === 'small'))
+      eyeD(p, x, ey, u, side, look, skin, kind === 'slit' ? 0.52 : 1);
+    else eye(p, kind, x, ey, u, side, look, skin);
     const [dI, dO] = F.brow, by = ey - (brim ? 17 : 20) * u;
     if (kind === "shock" || kind === "shockHalf") p.arc(x, by - 6 * u, 9 * u, 3 * u, 200, 340, 4 * u);
     else taper(p, [x - side * 8.5 * u, by + dI * u], [x + side * 8.5 * u, by + dO * u], 5 * u, 2.5 * u);
   }
   const mx = cx + 8 * u * facing, my = cy + 20 * u;
+  if (D >= 1) noseD(p, cx, cy, u, facing, skin, F.mouth);
   mouth(p, F.mouth, mx, my, u);
   if (moustache) for (const s of [-1, 1])
     taper(p, [mx + s * 1.5 * u, cy + 12.5 * u], [mx + s * (stout ? 19 : 15) * u, cy + (stout ? 10.5 : 15) * u], stout ? 5.5 * u : 4.5 * u, 1.6 * u, moustache);
@@ -395,6 +459,13 @@ const hatOn = (p     , o        , hp      , H      , cx        , hc        , lig
     if (o.hat === "hair") {
       const s = side ? -1 : facing || 1;
       p.stroke([[cx + s * 10 * u, cut - 30 * u], [cx + s * 2 * u, cut - 12 * u]], 1.2 * u);
+      p.clip(arc, () => {
+        for (let i = 0; i < 6; i++) {
+          const x0 = cx - 0.72 * H.a + i * 0.3 * H.a;
+          p.stroke([[x0, hc - 1.02 * H.b], [x0 + 0.13 * H.a, hc - 0.55 * H.b], [x0 - 0.03 * H.a, hc - 0.05 * H.b]], 1.5 * u, 'rgba(0,0,0,0.16)');
+        }
+        p.stroke([[cx - 0.55 * H.a, hc - 0.82 * H.b], [cx - 0.18 * H.a, hc - 1.02 * H.b], [cx + 0.3 * H.a, hc - 0.9 * H.b]], 2.6 * u, 'rgba(255,255,255,0.22)');
+      });
     }
     if (o.hat === "cap") {
       const deg = (a * 180) / Math.PI;
@@ -598,6 +669,7 @@ export const bodyFront = (p     , o        , opts           ) => {
   const hp = blobPts(300, hc, H);
   p.shadedFill(hp, skin, mul(skin, SH_SKIN), light, H.a);
   p.inkRing(hp, ow, thick);
+  if (D >= 1) rimRun(p, hp, light, 'rgba(255,244,224,0.5)', 2.2 * u, 0.6);
   hatOn(p, o, hp, H, 300, hc, light, seed, facing, false);
   const brim = !!o.hat && o.hat !== "hair" && o.hat !== "bonnet" && o.hat !== "cap";
   faceFront(p, 300, hc, W, expr, facing, look, lid, brim, skin, o.moustache, o.build === "stout");
@@ -715,12 +787,19 @@ export const bodySide = (p     , o        , opts          ) => {
     p.band([lerp2(B0, B1, 0.6), B1], "#8d949c", 2.4 * u, 1.2 * u, "round");
   }
   p.stroke(curve(near[0], near[1], near[2]), 5.2 * u, armCol); p.dot(near[2][0], near[2][1], 5.5 * u);
+  if (D >= 1) {
+    const nw = 0.3 * W, ny0 = chin - 0.06 * HH, ny1 = chin + 0.24 * HH;
+    const np = [[tcx - nw, ny0], [tcx + nw, ny0], [tcx + nw * 1.05, ny1], [tcx - nw * 1.05, ny1]];
+    p.shadedFill(np, mul(skin, [0.95, 0.89, 0.89]), mul(skin, [0.68, 0.55, 0.53]), light, nw, 0.4);
+    p.poly(np, null, ow * 0.6);
+  }
   // ---- head ----
   const hx = 300 + 4 * u;
   hatBehind(p, o, H, hx, hc, light, thick, ow, true);
   const hp = blobPts(hx, hc, H);
   p.shadedFill(hp, skin, mul(skin, SH_SKIN), light, H.a);
   p.inkRing(hp, ow, thick);
+  if (D >= 1) rimRun(p, hp, light, 'rgba(255,244,224,0.5)', 2.2 * u, 0.6);
   hatOn(p, o, hp, H, hx, hc, light, seed, 1, true);
   const brim = !!o.hat && o.hat !== "hair" && o.hat !== "bonnet" && o.hat !== "cap";
   faceSide(p, hx, hc, W, expr, lid, brim, skin, o.moustache, o.build === "stout");
@@ -981,7 +1060,7 @@ export const romanFront = (p, key, opts = {}) => {
   const O = typeof key === "string" ? OUTFITS[key] : key;
   const { expr = "neutral", blink = 0, look = 0, facing = 0, seed = 3, L = "hang", R = O.spear ? "spear" : "hang", tilt = 0, headTilt = 0,
     bob = 0, nohelmet = false, light = rad(-120), web = false, step = 0 } = opts;
-  const lid = lidOf(blink), skin = O.skin ?? SKIN;
+  const lid = lidOf(blink), skin = O.skin ?? SKIN, D = opts.detail ?? DETAIL;
   const H = headBlob(seed, 118, facing), W = 2 * H.a, HH = 2 * H.b, u = W / 100;
   const torsoL = O.stout ? 1.12 : 1.08, legsL = 1.38, sole = 975;
   const torsoBot = sole - legsL * HH - bob * HH, chin = torsoBot - torsoL * HH, hc = chin - H.b, hipY = torsoBot - 0.12 * HH;
@@ -1033,7 +1112,8 @@ export const romanFront = (p, key, opts = {}) => {
   const drawArm = (a) => {
     p.stroke(curve(a.pts[0], a.pts[1], a.pts[2]), 5.2 * u, armCol);
     const [hx, hy] = a.pts[2];
-    p.dot(hx, hy, 5.5 * u);
+    if (D >= 1) handD(p, hx, hy, u, hx - a.pts[1][0], hy - a.pts[1][1], 1, skin, mix(O.tunic, '#ffffff', 0.12));
+    else p.dot(hx, hy, 5.5 * u);
     if (a.finger) { const dx = a.pts[2][0] - a.pts[1][0], dy = a.pts[2][1] - a.pts[1][1], l = Math.hypot(dx, dy); p.stroke([[hx, hy], [hx + dx / l * 14 * u, hy + dy / l * 14 * u]], 2.6 * u); }
     if (a.thumb) p.stroke([[hx, hy], [hx + Math.sign(hx - cx) * 6 * u, hy - 12 * u]], 2.6 * u);
   };
@@ -1075,9 +1155,25 @@ export const romanFront = (p, key, opts = {}) => {
       if (O.toga) p.band([[tcx - 1.0 * T.a, chin - 0.1 * HH], [tcx + 1.1 * T.a, torsoBot - 0.1 * HH]], O.toga, 0.16 * HH, 1.6 * u);
       if (O.apron) p.poly([[tcx - 0.55 * T.a, torsoBot - 0.2 * HH], [tcx + 0.55 * T.a, torsoBot - 0.2 * HH], [tcx + 0.6 * T.a, torsoBot + 0.2 * HH], [tcx - 0.6 * T.a, torsoBot + 0.2 * HH]], O.apron, 1.6 * u);
       p.stroke([[tcx - 0.2 * T.a, chin + 0.02 * HH], [tcx, chin + 0.16 * HH], [tcx + 0.2 * T.a, chin + 0.02 * HH]], 2 * u);
+      if (D >= 2) {
+        p.stroke([[tcx - 0.62 * T.a, chin + 0.52 * HH], [tcx - 0.44 * T.a, chin + 0.86 * HH], [tcx - 0.5 * T.a, chin + 1.12 * HH]], 1.7 * u, 'rgba(0,0,0,0.15)');
+        p.stroke([[tcx + 0.6 * T.a, chin + 0.46 * HH], [tcx + 0.4 * T.a, chin + 0.9 * HH]], 1.7 * u, 'rgba(0,0,0,0.13)');
+        p.stroke([[tcx - 0.3 * T.a, chin + 1.05 * HH], [tcx + 0.28 * T.a, chin + 1.08 * HH]], 1.5 * u, 'rgba(255,255,255,0.14)');
+      }
     }
   });
   p.inkRing(tp, ow, thick);
+  if (D >= 2 && !O.armor && !O.toga && !dress && !O.apron) {
+    const col = mix(O.tunic, '#ffffff', 0.17), c0 = chin + 0.02 * HH;
+    p.poly([[tcx - 0.13 * T.a, c0], [tcx + 0.13 * T.a, c0], [tcx, c0 + 0.24 * HH]], '#f6f1e4', ow * 0.45);
+    p.poly([[tcx - 4.6 * u, c0 + 0.11 * HH], [tcx + 4.6 * u, c0 + 0.11 * HH], [tcx + 7.6 * u, c0 + 0.34 * HH], [tcx, c0 + 0.46 * HH], [tcx - 7.6 * u, c0 + 0.34 * HH]], O.tie || '#7d2f38', 1.5 * u);
+    for (const s of [-1, 1]) {
+      const lp = [[tcx + s * 0.09 * T.a, c0 - 0.03 * HH], [tcx + s * 0.66 * T.a, c0 + 0.02 * HH], [tcx + s * 0.38 * T.a, c0 + 0.34 * HH], [tcx + s * 0.05 * T.a, c0 + 0.13 * HH]];
+      p.gradFill(lp, col, mul(col, SH_CLOTH), light); p.poly(lp, null, ow * 0.5);
+    }
+    for (let i = 0; i < 3; i++) p.dot(tcx + 0.2 * T.a, c0 + (0.52 + i * 0.16) * HH, 1.9 * u, shade(O.tunic, 0.7));
+  }
+  if (D >= 1) rimRun(p, tp, light, 'rgba(255,246,228,0.32)', 2.4 * u, 0.55);
   if (O.armor) for (const s of [-1, 1]) { // shoulder plates
     const sp = ellPts(tcx + s * 0.72 * T.a, chin + 0.1 * HH, 0.42 * T.a, 0.13 * HH, 180, 360, s * 8, 20);
     p.poly(sp, old ? "#9a9384" : "#c5ccd3", 1.8 * u);
@@ -1098,15 +1194,27 @@ export const romanFront = (p, key, opts = {}) => {
     p.ell(sx, sy, 13 * u, 13 * u, "#e6c068", 2.2 * u);
     p.inkRing(sp, ow, thick);
   }
+  if (D >= 1) {
+    const nw = 0.3 * W, ny0 = chin - 0.06 * HH, ny1 = chin + 0.24 * HH;
+    const np = [[tcx - nw, ny0], [tcx + nw, ny0], [tcx + nw * 1.05, ny1], [tcx - nw * 1.05, ny1]];
+    p.shadedFill(np, mul(skin, [0.95, 0.89, 0.89]), mul(skin, [0.68, 0.55, 0.53]), light, nw, 0.4);
+    p.poly(np, null, ow * 0.6);
+  }
   // ---- head ----
   const [cpx, cpy] = rotAbout([cx, chin], rad(tilt), [cx, hipY]);
   const Ah = tilt + headTilt;
   p.rot = Ah ? [rad(Ah), cx, chin, cpx - cx, cpy - chin] : null;
   if (helmet) galea(p, H, cx, hc, light, thick, ow, old, u);
+  if (D >= 1 && !helmet) for (const s of [-1, 1]) {
+    const exx = cx + s * (H.a - 3 * u), eyy = hc + 6 * u;
+    p.ell(exx, eyy, 9.5 * u, 12.5 * u, skin, 3.2 * u);
+    p.arc(exx + s * 1.5 * u, eyy, 4.2 * u, 6.6 * u, s > 0 ? -78 : 102, s > 0 ? 100 : 262, 1.5 * u, mul(skin, [0.76, 0.61, 0.59]));
+  }
   const hp = blobPts(cx, hc, H);
   if (O.hair && !helmet) { const hb = blobPts(cx, hc - 0.03 * HH, { ...H, a: H.a * 1.04, b: H.b * 1.05 }); p.poly(hb, O.hair, 0); }
   p.shadedFill(hp, skin, mul(skin, SH_SKIN), light, H.a);
   p.inkRing(hp, ow, thick);
+  if (D >= 1) rimRun(p, hp, light, 'rgba(255,244,224,0.5)', 2.2 * u, 0.6);
   if (helmet) {
     const bandY = hc - H.b * 0.42, bp = ellPts(cx, bandY, H.a * 1.05, H.b * 0.66, 180, 360, 0, 48);
     p.shadedFill(bp, old ? "#8f8a7e" : STEEL, mul(old ? "#8f8a7e" : STEEL, [0.62, 0.64, 0.72]), light, H.a, 0.4);
@@ -1127,7 +1235,7 @@ export const romanFront = (p, key, opts = {}) => {
     p.clip(bd, () => { for (let i = -3; i <= 3; i++) p.stroke([[cx + i * 9 * u, hc + 0.45 * H.b], [cx + i * 7 * u, hc + 1.35 * H.b]], 1.2 * u, "#c9c4bb"); });
     p.inkRing(bd, ow * 0.8, thick);
   }
-  faceFront(p, cx, hc, W, expr, facing, look, lid, helmet, skin, O.beard ? O.beard : O.moustache, !!O.stout);
+  faceFront(p, cx, hc, W, expr, facing, look, lid, helmet, skin, O.beard ? O.beard : O.moustache, !!O.stout, D);
   if (O.brows) for (const s of [-1, 1]) p.ell(cx + 7 * u * facing + s * 14 * u, hc - 20 * u, 11 * u, 5 * u, O.brows, 2 * u);
   if (O.beard) { // re-draw the mouth over the beard for open mouths
     if (expr === "shock" || expr === "snore") p.ell(cx + 8 * u * facing, hc + 22 * u, 6 * u, 7 * u, "#5a1e28", 2 * u);

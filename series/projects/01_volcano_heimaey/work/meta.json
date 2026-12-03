@@ -1,0 +1,12 @@
+{
+ "slug": "01_volcano_heimaey",
+ "title": "Heimaey",
+ "world": "volcano",
+ "mood": "tense",
+ "lights": [
+  "night",
+  "fire",
+  "dawn"
+ ],
+ "rain": 0.0
+}
