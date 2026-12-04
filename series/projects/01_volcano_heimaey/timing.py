@@ -109,7 +109,10 @@ if __name__ == "__main__":
     out = sys.argv[sys.argv.index("--out") + 1] if "--out" in sys.argv else "."
     os.makedirs(out, exist_ok=True)
     audio = args[0]; script = open(args[1], encoding='utf-8').read() if len(args) > 1 and os.path.exists(args[1]) else (args[1] if len(args) > 1 else None)
-    words = whisper_words(audio)
+    # The Arabic scripts are fully vocalised and match the voiceover exactly, so the
+    # silence/DP alignment is more reliable than a generic ASR pass. Set TIMING=whisper
+    # to force ASR (only useful for languages the aligner handles badly).
+    words = whisper_words(audio) if (not script or os.environ.get("TIMING") == "whisper") else None
     segs, D = speech_segments(audio)
     if words:
         phr = []; cur = []

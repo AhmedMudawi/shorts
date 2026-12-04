@@ -1,5 +1,7 @@
 ﻿node_modules/
 frames/
+frames_test/
+clip_frames/
 stills/
 out/
 samples/

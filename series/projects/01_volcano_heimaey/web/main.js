@@ -1,9 +1,12 @@
 import * as THREE from './lib/three.module.js';
 import * as T from './toon.js';
 import * as P from './paint.js';
+import { Actor3D } from './toon3d.js';
 import { WORLD, SHOTS, TOTAL, shotAt, camAt, dofAt, LIGHTS, lightFor, actorsAt, worldAt, fxAt } from './story.js';
 
-const W = 1080, H = 1920;
+const QS = new URLSearchParams(location.search);
+const W = +QS.get('w') || 1080, H = +QS.get('h') || 1920;
+const SS = W / 1080; // supersample factor for line weights
 const canvas = document.getElementById('c');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true });
 renderer.setPixelRatio(1); renderer.setSize(W, H, false);
@@ -82,6 +85,12 @@ const hemi = new THREE.HemisphereLight('#ffffff', '#ffffff', 1); scene.add(hemi)
 const sun = new THREE.DirectionalLight('#ffffff', 2); sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.03; sun.shadow.radius = 2;
 scene.add(sun); scene.add(sun.target);
+// camera-side fill that only touches the 3D actors (light layer 1), so faces
+// stay readable in night / back-lit shots without brightening the whole set.
+const actorFill = new THREE.DirectionalLight('#fff2e0', 1.15);
+actorFill.layers.set(1); actorFill.castShadow = false;
+scene.add(actorFill); scene.add(actorFill.target);
+camera.layers.enable(1);
 scene.fog = new THREE.Fog('#ffffff', 40, 600);
 
 // ---------- generic static world (one of 5 sets) ----------
@@ -323,7 +332,7 @@ const updateRain = (f, k) => {
 };
 
 // ---------- render targets & post ----------
-const rtColor = new THREE.WebGLRenderTarget(W, H, { samples: 4, type: THREE.HalfFloatType });
+const rtColor = new THREE.WebGLRenderTarget(W, H, { samples: 8, type: THREE.HalfFloatType });
 const rtNd = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
 const rtInk = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType });
 const fsCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), fsGeo = new THREE.PlaneGeometry(2, 2);
@@ -373,6 +382,7 @@ dofScene.children[0].material.toneMapped = false;
 
 // ---------- per-frame state ----------
 const tmpV = new THREE.Vector3();
+const fillDir = new THREE.Vector3(), fillLeft = new THREE.Vector3();
 function applyLight(L) {
   hemi.color.set(L.sky); hemi.groundColor.set(L.ground); hemi.intensity = L.hemi;
   sun.color.set(L.sun); sun.intensity = L.sunI;
@@ -406,10 +416,41 @@ function worldState(S, f) {
   }
 }
 
-function drawActors(list, cam) {
+// real 3D actors, one reusable rig per on-screen slot
+const actors3d = [];
+const getActor3D = (i) => {
+  if (!actors3d[i]) {
+    const a = new Actor3D();
+    a.group.visible = false;
+    a.group.name = 'actor3d';
+    scene.add(a.group);
+    actors3d[i] = a;
+  }
+  return actors3d[i];
+};
+
+function drawActors(list, cam, f) {
+  if (window.HIDE_ACTORS) list = list.filter((a) => !a.who);
   cards.forEach((c) => { c.mesh.visible = c.blob.visible = false; });
-  list.forEach((a, i) => {
-    const c = getCard(i);
+  actors3d.forEach((a) => { a.group.visible = false; });
+  let slot = 0;
+  list.forEach((a) => {
+    if (a.who) {
+      const A = getActor3D(slot++);
+      A.set(a.who);
+      A.group.visible = true;
+      A.group.position.set(a.x, a.y || 0, a.z);
+      const s = a.s || 1;
+      A.group.scale.setScalar(0.9 * s);
+      A.group.rotation.set(0, Math.atan2(cam.position.x - a.x, cam.position.z - a.z) + (a.yaw || 0), 0);
+      A.pose({
+        expr: a.expr, arms: a.arms, look: a.look, bob: a.bob, tilt: a.tilt,
+        blink: blinkAt(f, a.seed || 1), phase: f / 90 + (a.seed || 0), walk: 0
+      });
+      return;
+    }
+    // legacy billboard path (fx / flags)
+    const c = getCard(slot++);
     c.draw(a.key, a.draw);
     c.mesh.visible = true; c.mesh.position.set(a.x, a.y, a.z);
     const s = a.s || 1; c.mesh.scale.set(s * (a.flip ? -1 : 1), s, s);
@@ -420,6 +461,12 @@ function drawActors(list, cam) {
     if (a.blob !== false && a.y < 0.6) { c.blob.visible = true; c.blob.position.set(a.x, (a.ground ?? 0) + 0.02, a.z); c.blob.scale.set(0.95 * s, 0.6 * s, 1); }
   });
 }
+
+const blinkAt = (f, seed) => {
+  const per = 44 + (seed * 13) % 37;
+  const ph = (f + seed * 11) % per;
+  return ph < 2 ? 0.45 : ph < 4 ? 1 : 0;
+};
 
 const swapForNd = (on) => {
   scene.traverse((o) => {
@@ -443,9 +490,15 @@ window.renderFrame = (f) => {
   applyLight(L);
   camera.position.set(...C.pos); camera.up.set(0, 1, 0); camera.lookAt(...C.look); camera.rotateZ(rx(C.roll || 0));
   camera.fov = C.fov; camera.updateProjectionMatrix(); camera.updateMatrixWorld();
+  camera.getWorldDirection(fillDir);
+  fillLeft.crossVectors(camera.up, fillDir).normalize();
+  actorFill.position.copy(camera.position).addScaledVector(fillLeft, 3).addScaledVector(fillDir, 2);
+  actorFill.position.y += 1.6;
+  actorFill.target.position.copy(camera.position).addScaledVector(fillDir, 9);
+  actorFill.target.updateMatrixWorld();
   const WS = worldAt(f); worldState(WS, f);
   placeSun(L, new THREE.Vector3(...(C.shadowAt || C.look)));
-  drawActors([...actorsAt(f, T), ...fxAt(f, T)], camera);
+  drawActors([...actorsAt(f, T), ...fxAt(f, T)], camera, f);
   sky.position.copy(camera.position);
   // pass A: colour
   renderer.setRenderTarget(rtColor); renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, camera);
@@ -455,11 +508,12 @@ window.renderFrame = (f) => {
   scene.fog = fog; renderer.shadowMap.enabled = sm; renderer.shadowMap.autoUpdate = true;
   if (window.DEBUG_ND) { const dm = new THREE.MeshBasicMaterial({ map: rtNd.texture }); const ds = fs(dm); renderer.setRenderTarget(null); renderer.render(ds, fsCam); return true; }
   const D = dofAt(f);
-  inkU.px.value = 2.5; inkU.flash.value = window.DEBUG_E ? -1 : (C.flash || 0); inkU.vig.value = L.vig ?? 0.22;
+  inkU.px.value = 2.0 * SS; inkU.flash.value = window.DEBUG_E ? -1 : (C.flash || 0); inkU.vig.value = L.vig ?? 0.22;
   renderer.setRenderTarget(rtInk); renderer.render(inkScene, fsCam);
   dofU.focus.value = D.focus; dofU.cinf.value = D.cinf; dofU.near.value = D.near ?? 1;
   renderer.setRenderTarget(null); renderer.render(dofScene, fsCam);
   return true;
 };
 window.TOTAL = TOTAL;
+window.__scene = scene; window.__camera = camera;
 window.ready = true;

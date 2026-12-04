@@ -110,18 +110,22 @@ def vec(v):
     return "[%s]" % ", ".join(f(x) for x in v)
 
 
-def cast_for(preset, who):
-    """Place up to 3 actors between the camera and its look target."""
-    px, _, pz = preset["pos"]
-    lx, ly, lz = preset["look"]
-    dx, dz = lx - px, lz - pz
-    L = math.hypot(dx, dz) or 1.0
-    nx, nz = -dz / L, dx / L
+def cast_at(px, pz, ux, uz, dist, who, fov):
+    """Place up to 3 actors at a fixed distance from the camera, facing it.
+
+    `ux,uz` is the unit vector from the camera towards the scene. Side spacing
+    is derived from the lens so all three stay inside a portrait frame. The
+    centre actor gets the front spot, the other two stand half a step back so
+    the group reads as a small crowd instead of a line-up.
+    """
+    nx, nz = -uz, ux
+    hfov = 2 * math.atan(math.tan(math.radians(fov) / 2) * 1080 / 1920)
+    side = dist * math.tan(hfov / 2) * 0.66
     out = []
-    spots = [(0.56, 0.0, 0), (0.47, 2.0, 1), (0.64, -2.0, 2)]
-    for t, side, i in spots:
-        x = px + dx * t + nx * side
-        z = pz + dz * t + nz * side
+    spots = [(0.0, 0.0, 0), (-side, 0.55, 1), (side, 0.55, 2)]
+    for s_off, back, i in spots:
+        x = px + ux * (dist + back) + nx * s_off
+        z = pz + uz * (dist + back) + nz * s_off
         out.append({"w": who[i % len(who)], "x": round(x, 2), "z": round(z, 2),
                     "seed": 11 + i * 7, "face": (i + 1) % 3})
     return out
@@ -157,7 +161,7 @@ def build(slug, voice, script, world, lights, mood="tense", title="", rain=0.0):
 
     for name in ("index.html",):
         shutil.copy2(os.path.join(KIT, name), os.path.join(dest, "web", name))
-    for name in ("main.js", "toon.js", "paint.js"):
+    for name in ("main.js", "toon.js", "toon3d.js", "paint.js"):
         shutil.copy2(os.path.join(KIT, name), os.path.join(dest, "web", name))
     shutil.copytree(os.path.join(KIT, "lib"), os.path.join(dest, "web", "lib"))
     for name in ("render.mjs", "audio.py", "mix.py", "timing.py", "package.json", "package-lock.json"):
@@ -202,6 +206,46 @@ def build(slug, voice, script, world, lights, mood="tense", title="", rain=0.0):
                       "rain": rain if lights[li] in ("storm", "stormdusk") else 0.0})
     shots[-1]["b"] = total - 1
 
+    # ---- camera variety: orbit the look target / change height & distance ----
+    ORBITS = [(0, 0.00, 1.00), (11, 0.45, 0.94), (-12, -0.20, 1.06),
+              (17, 0.70, 0.91), (-16, 0.25, 1.04), (7, -0.40, 1.08)]
+    oscale = 0.35 if world == "room" else 1.0
+    def orbit(preset, i):
+        if i == 0 or preset["name"] in ("aerial", "wide"):
+            return preset
+        px, py, pz = preset["pos"]
+        lx, ly, lz = preset["look"]
+        ang, dy, ds = ORBITS[i % len(ORBITS)]
+        ang *= oscale; dy *= oscale
+        a = math.radians(ang)
+        dx, dz = px - lx, pz - lz
+        ox = dx * math.cos(a) - dz * math.sin(a)
+        oz = dx * math.sin(a) + dz * math.cos(a)
+        pos = [lx + ox * ds, ly + (py - ly) * ds + dy, lz + oz * ds]
+        return {"pos": pos, "look": [lx, ly, lz], "fov": preset["fov"],
+                "actors": preset["actors"], "name": preset["name"]}
+    for i, sh in enumerate(shots):
+        sh["preset"] = orbit(sh["preset"], i)
+        pr = sh["preset"]
+        if not pr["actors"]:
+            sh["cast"] = []
+            continue
+        # ground-level framing for 3D actors: drop the camera to eye level and
+        # aim it at the cast so the characters own the frame.
+        px, py, pz = pr["pos"]
+        lx, ly, lz = pr["look"]
+        dx, dz = lx - px, lz - pz
+        L = math.hypot(dx, dz) or 1.0
+        ux, uz = dx / L, dz / L
+        dist = min(8.8, max(4.2, L * 0.75))
+        cast = cast_at(px, pz, ux, uz, dist, spec["cast"], pr["fov"])
+        cx = sum(c["x"] for c in cast) / len(cast)
+        cz = sum(c["z"] for c in cast) / len(cast)
+        sh["cast"] = cast
+        sh["preset"] = {"pos": [px, min(4.4, max(2.3, py)), pz],
+                        "look": [cx, 1.35, cz], "fov": pr["fov"],
+                        "actors": True, "name": pr["name"]}
+
     # ---- cameras: 3 keyframes, slow push-in ----
     cams = []
     for i, sh in enumerate(shots):
@@ -220,7 +264,6 @@ def build(slug, voice, script, world, lights, mood="tense", title="", rain=0.0):
         cams.append({"id": "q%d" % i, "keys": keys})
     for i, c in enumerate(cams):
         shots[i]["id"] = c["id"]
-        shots[i]["cast"] = cast_for(shots[i]["preset"], spec["cast"]) if shots[i]["preset"]["actors"] else []
 
     # ---- write story.js ----
     L = []
@@ -269,7 +312,7 @@ def build(slug, voice, script, world, lights, mood="tense", title="", rain=0.0):
     L.append("const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);")
     L.append("export const dofAt = (f) => {")
     L.append("  const C = camAt(f), d = dist(C.pos, C.look);")
-    L.append("  return { focus: d, cinf: Math.max(3.5, Math.min(26, d * 0.6)), near: 0.5 };")
+    L.append("  return { focus: d, cinf: Math.max(9, Math.min(90, d * 1.45)), near: 1.1 };")
     L.append("};")
     L.append("")
     L.append("const blinkAt = (f, seed) => { const per = 38 + (seed * 17) % 31, ph = (f + seed * 13) % per; return ph < 2 ? 0.5 : ph < 4 ? 1 : 0; };")
@@ -278,14 +321,15 @@ def build(slug, voice, script, world, lights, mood="tense", title="", rain=0.0):
     L.append("const ARMS = %s;" % json.dumps(ARMS))
     L.append("export const actorsAt = (f, T) => {")
     L.append("  const S = shotAt(f), out = [];")
-    L.append("  const tint = /storm|night/.test(S.light) ? '#c4d0dc' : S.light === 'dusk' || S.light === 'golden' ? '#ffe4c8' : '#fffdf7';")
+    L.append("  const si = SHOTS.indexOf(S);")
     L.append("  for (const [i, a] of (S.cast || []).entries()) {")
-    L.append("    const ex = EXPR[(i + Math.floor(f / 47)) % EXPR.length];")
-    L.append("    const arm = ARMS[(i + Math.floor(f / 71)) % ARMS.length];")
-    L.append("    const o = { seed: a.seed, expr: ex, facing: i === 0 ? 1 : -1, blink: blinkAt(f, a.seed),")
-    L.append("      L: arm[0], R: arm[1], look: 0.2 * Math.sin(f * 0.02 + i), bob: q(0.012 * Math.sin(f * 0.35 + i), 3) };")
-    L.append("    out.push({ key: a.w + JSON.stringify(o), draw: (p) => T.romanFront(p, a.w, o), x: a.x, y: 0, z: a.z,")
-    L.append("      tint, s: i === 0 ? 1.04 : 0.98, roll: q(0.6 * Math.sin(f * 0.3 + i * 2), 2) });")
+    L.append("    const ex = EXPR[(a.seed + si) % EXPR.length];")
+    L.append("    const arm = ARMS[(a.seed + si) % ARMS.length];")
+    L.append("    out.push({ who: a.w, seed: a.seed, expr: ex, arms: [arm[0], arm[1]],")
+    L.append("      x: a.x, y: 0, z: a.z, s: i === 0 ? 1.04 : 0.98,")
+    L.append("      look: 0.18 * Math.sin(f * 0.018 + i * 1.7),")
+    L.append("      bob: q(0.012 * Math.sin(f * 0.35 + i), 3),")
+    L.append("      tilt: q(0.8 * Math.sin(f * 0.05 + i), 2) });")
     L.append("  }")
     L.append("  return out;")
     L.append("};")
